@@ -66,7 +66,7 @@ VENDOR = {"three.module.min.js": "text/javascript", "Sky.js": "text/javascript",
 MEDIA = {"cockpit.jpg": "image/jpeg", "vr.jpg": "image/jpeg"}  # ui/media, closed list (overview pictures)
 COVER_PATH = re.compile(r"/api/games/([0-9]{1,12})/cover")      # cached Steam library art of a game
 
-MODELS = ["2013", "2014", "200e", "200f", "2002", "200a", "2019", "201b", "2024", "2027", "202d"]  # -> model.<pid>
+MODELS = ["2013", "2014", "200e", "200f", "2002", "200a", "2019", "201b", "201f", "2024", "2027", "202d"]  # -> model.<pid>
 INFO_LABEL_KEYS = ["info.name", "info.model", "info.manufacturer", "info.serial", "info.firmware", "info.firmware2",
                    "info.hardware", "info.updater", "info.serial_left", "info.serial_right",
                    "info.marketing_version"]
