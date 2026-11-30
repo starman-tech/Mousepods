@@ -110,7 +110,12 @@
       "notes": "SensorDataWX, ~100 Hz (one report so far)"
     },
     {
-      "family": "AirPods Pro (1st gen), AirPods 4, AirPods Max",
+      "family": "AirPods Max (USB-C)",
+      "status": "untested",
+      "notes": "same RemoteHID motion sensors as AirPods 3 (read from macOS), Linux reports welcome"
+    },
+    {
+      "family": "AirPods Pro (1st gen), AirPods 4, AirPods Max (Lightning)",
       "status": "untested",
       "notes": "they have the sensors, reports welcome"
     },
