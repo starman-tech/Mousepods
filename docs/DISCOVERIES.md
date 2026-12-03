@@ -245,6 +245,52 @@ Sent on press only, not seen here: stem presses (AAP `0x19`) arrive only after
 `09 00 39 0F` and give the **type** of press (single, double, triple, long). No message seen so far
 carries a press force.
 
+## 15. Standard AirPods (product ID 0x2030): sensors, the closed case, and taps on the case (macOS, December 2026)
+
+Tested on one pair of standard (non-Pro) AirPods, Apple product ID `0x2030`, from macOS through
+[AirPointer](https://github.com/musubipapi/airpointer)'s closed-case helper (SensorDataWX over AACP PSM `0x1001`).
+Not tested from Linux or with MousePods itself.
+
+**Sensor services are numbered one lower than on AirPods Pro.** Requesting services 11 and 12 (the AirPods Pro
+accelerometer and gyroscope) only brings back 11, which here is the **gyroscope**. The accelerometer is service
+**10**. So: standard AirPods 10 = accelerometer, 11 = gyroscope; AirPods Pro 11 = accelerometer, 12 = gyroscope.
+The 28-byte report layout is the same. The first report that arrives tells the layout apart: 12 means Pro, 10 means
+standard. Confidence: high (both streams verified at ~200 Hz each; gyro scale checked against still-to-still turns).
+
+**Names.** The earbuds report the ModelName `AirPods`, and the case reports `Wireless Charging Case`
+(AirPods Pro cases report `AirPods Charging Case` / `AirPods Pro Charging Case`). Code that matches
+"airpods pro" or "charging case" with an "AirPods" prefix rejects them.
+
+**Sensors keep streaming with the lid closed.** AirPointer's case `MTIC` request (its discovery, not ours) also
+works on this case: with the buds inside and the lid closed, accelerometer and gyroscope keep streaming, so the
+closed case can be used as a hand-held pointer. Needed in our tests: automatic ear detection off, and no phone
+holding the connection.
+
+**Gyroscope noise.** At rest the gyroscope reads 0.7–1.1 °/s of noise (AirPods Pro are quieter). A bias tracker
+that waits for a still window below 0.35 °/s never updates; a 1.2 s window with a 1.4 °/s limit updates
+regularly (37 times in a 99 s recording, 0 times with the stricter limit) and its mean is still good to about 0.07 °/s.
+
+**Taps on the closed case, front versus back.** With the case held in the hand, a finger tap shows up in the
+accelerometer (200 Hz) as a one- or two-sample impulse along a fixed body-frame direction, followed by an
+immediate rebound. The sign tells which face was tapped:
+
+| Event | Peak along the "front" direction | Shape |
+|---|---|---|
+| Tap on the front | +0.4 to +0.75 g | 1 sample, rebounds at once |
+| Tap on the back | −0.7 to −2.4 g | 1–2 samples, rebounds by ≥ 40 % on the next sample |
+| Pointing / fast flicks | changes of ≤ 0.2 g per sample | smooth, tens of ms |
+
+A rule that worked: a drop of ≥ 0.5 g against the front direction within 1–2 samples, starting from a calm
+sample (< 0.2 g change before it), with a ≥ 40 % rebound on the next sample, is a back tap; ignore front-tap
+detection for 0.6 s after it (the back impulse rebounds forward and would look like a front tap). The front
+direction is learned from three taps. On a labelled recording: back taps 20/20, double back taps 5/5,
+front taps 0/5 mistaken for back, pointing and fast flicks 0 false back taps; about 1 in 10 back taps is
+preceded by a faint front-like bump from the approaching finger. Across ~25 minutes of normal use there were 3
+isolated false back taps and no false double. Confidence: medium (one pair, one person).
+
+These findings come from a fork of AirPointer:
+[qq3229311585-jpg/airpointer-private](https://github.com/qq3229311585-jpg/airpointer-private).
+
 ## Not isolated yet (honest list)
 
 - Whether the Apple PnP DeviceID (`bluetooth:004C:…`) and the re-pair are needed. We changed it **before** the first success, together with the MTU; the MTU alone may be enough. **To test.**
