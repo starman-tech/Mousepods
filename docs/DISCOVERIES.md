@@ -30,6 +30,7 @@ Tested on: AirPods 3, firmware marketing version `6296592`, Ubuntu 24.04, BlueZ 
 | 11 | The "per-connection service ID" of the `0x800` announcements is a **generation counter**, and the "constant bytes" are the sub-packet header | ✅ verified | **NEW** (corrects an open question in the dissector) |
 | 12 | The 58-byte motion block carries the earbuds' **own motion state** (still / fidget / moving), a motion energy, a sample counter and the earbuds' clock | ✅ verified on labelled recordings | **NEW** |
 | 14 | When the primary bud changes, the head motion moves to **the other bud, whose sensor axes are mirrored** (gravity X flips sign); the re-announced services carry each bud's side (`LocationID`), serial, factory configuration and a per-bud `PRXC` table | ✅ observed (one session) | **NEW** |
+| 15 | macOS lists every RemoteHID service of connected AirPods (name and full report descriptor) in the IORegistry, so a model's sensor catalog can be read on any Mac; **AirPods Max (USB-C)** expose the same `devmotion6` / `accel` / `gyro` / `cma` as AirPods 3, plus a new `B2PRelayHIDDevice` | ✅ observed (one headset, macOS only) | not searched yet |
 
 ---
 
@@ -245,12 +246,46 @@ Sent on press only, not seen here: stem presses (AAP `0x19`) arrive only after
 `09 00 39 0F` and give the **type** of press (single, double, triple, long). No message seen so far
 carries a press force.
 
+## 15. Reading a model's RemoteHID catalog from a Mac; AirPods Max (USB-C) (November 2026)
+
+Contributed by [lefotugrapher](https://github.com/lefotugrapher) ([issue #12](https://github.com/starman-tech/mousepods/issues/12)).
+Tested on: AirPods Max (USB-C), product ID `0x201F`, firmware `7E108`, macOS 26.5.2 on an Apple M3 Pro. Not tested on Linux.
+
+**The catalog of §5 can be read on a Mac, without a capture.** macOS turns each RemoteHID service of connected AirPods into an
+`IOHIDUserDevice` (and opens the motion ones itself, `DeviceOpenedByEventSystem`) with
+`Transport = "BT-AACP"` and `HIDVirtualDevice = true`, the service name in `AccessoryService` and the complete
+report descriptor in `ReportDescriptor`. This is the transport Apple's sensor filters match (§13). So:
+
+```bash
+ioreg -a -r -c IOHIDUserDevice -l -w0 > hid.plist   # then keep the entries whose Transport is BT-AACP
+```
+
+should give the service list of any model a Mac connects (checked here on one model), with no Linux host, no MTU change and no pairing changes.
+Remove `SerialNumber` and `BT_ADDR` before sharing. What macOS does not show: the RemoteHID device numbers
+and the DeviceConnect plists themselves.
+
+**AirPods Max (USB-C).** Five services ([catalog](AIRPODSMAX-SENSORS.md), raw data in
+[`captures/airpodsmax_usbc_remotehid_ioreg.json`](../captures/airpodsmax_usbc_remotehid_ioreg.json)):
+
+- `devmotion6`, `accel`, `gyro` and `cma`, with report descriptors **byte-identical** to the AirPods 3 ones.
+- `B2PRelayHIDDevice`, new: vendor page `0xFFCC`, input reports 2 to 14 of 32 to 224 bytes, no feature report.
+- No `kadabra`, `mando`, `neorelay` or `iedrelay`. All five services share one `LocationID`.
+
+On the same Mac, CoreMotion's `CMHeadphoneMotionManager` delivered 1003 samples in 20.0 s (50 Hz, every interval
+20 ms, sensor location left) while the head turned, nodded and tilted. 50 Hz is what CoreMotion gives apps; it says
+nothing about the rate `devmotion6` gives when MousePods asks for 10 000 µs.
+
+**What it means for MousePods, not verified on Linux.** `AAPClient._hello()` always sends HostConnect, and
+`process()` starts `devmotion6` as soon as it is announced, with no product-ID check on that path, so the AirPods 3
+path should apply unchanged. Still open: whether a Linux host gets the same announcements (and at which MTU), whether
+the Max ignore SensorDataWX like AirPods 3, the 58-byte block layout and the real rate.
+
 ## Not isolated yet (honest list)
 
 - Whether the Apple PnP DeviceID (`bluetooth:004C:…`) and the re-pair are needed. We changed it **before** the first success, together with the MTU; the MTU alone may be enough. **To test.**
 - The meaning of `kadabra`, `mando`, `neorelay`, `iedrelay` and `cma` reports, and of feature reports 2–4: none of them has sent a single input report in our recordings so far (`cma` and `iedrelay` were never started).
 - Byte 10 of the motion block (0 / 4).
-- Whether other AirPods models with older firmware (AirPods 2, AirPods Pro 1) also use RemoteHID.
+- Whether other AirPods models with older firmware (AirPods 2, AirPods Pro 1) also use RemoteHID. AirPods Max (USB-C) do, as seen from macOS (§15); a Mac can answer this for any model it connects.
 
 ## Reproduce
 
