@@ -65,6 +65,19 @@ class ServerStringsTests(unittest.TestCase):
         self.assertEqual(i18n.tr("model.2013", "de"), "AirPods (3. Generation)")
         self.assertEqual(i18n.tr("model.2013", "fr"), "AirPods (3ᵉ génération)")
 
+    def test_airpods_max_usb_c_is_named(self):
+        # AirPods Max (USB-C) report product ID 0x201F (seen on real hardware, firmware 7E108)
+        import mousepods_web as web
+        for lang in ("en", "fr", "de"):
+            self.assertEqual(i18n.tr("model.201f", lang), "AirPods Max (USB-C)")
+        self.assertIn("201f", web.MODELS)
+
+    def test_every_known_model_has_a_name(self):
+        import mousepods_web as web
+        for pid in web.MODELS:
+            for lang in ("en", "fr", "de"):
+                self.assertNotEqual(i18n.tr(f"model.{pid}", lang), f"model.{pid}", f"{pid} in {lang}")
+
     def test_info_labels_complete(self):
         import mousepods_web as web
         for key in web.INFO_LABEL_KEYS:
