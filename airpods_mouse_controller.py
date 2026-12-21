@@ -411,6 +411,28 @@ def motion_blocks(pkt):
     return out
 
 
+def wx_rejected_services(pkt):
+    """SensorDataWX field 9 status replies with an IOKit error (0xE000xxxx) -> [(svc, err)]."""
+    if len(pkt) < 12 or pkt[:10] != WX_PREFIX:
+        return []
+    n = struct.unpack_from("<H", pkt, 10)[0]
+    out = []
+    try:
+        for f, v in pb_fields(pkt[12:12 + n]):
+            if f == 9 and isinstance(v, (bytes, bytearray)):
+                svc, err = None, None
+                for f2, v2 in pb_fields(v):
+                    if f2 == 1:
+                        svc = v2
+                    elif f2 == 2:
+                        err = v2
+                if svc is not None and isinstance(err, int) and (err & 0xF0000000) == 0xE0000000:
+                    out.append((svc, err))
+    except ValueError:
+        pass
+    return out
+
+
 def ear_place(pkt):
     """Paquet 0x06 -> 'ear' | 'case' | 'out' (0 = oreille, 1 = dehors, 2 = boîtier)."""
     a, b = pkt[6], pkt[7]
@@ -521,6 +543,7 @@ class AAPClient:
         self.seq = 0x40
         self.gen = 0
         self.pid = "0000"
+        self.wx_svc = SVC_DEVMOTION6
         self.rhid_devs = {}
         self.rhid_motion = None
         self.place = None
@@ -583,6 +606,7 @@ class AAPClient:
         for p, d in ((PKT_HANDSHAKE, 0.3), (PKT_FEATURES, 0.15), (PKT_NOTIFICATIONS, 0.15)):
             s.send(p)
             time.sleep(d)
+        self.wx_svc = SVC_DEVMOTION6
         self.rhid_devs, self.rhid_motion = {}, None
         self.rhid_host_connect()
         log.info("Canal AAP ouvert avec %s (modèle %s)", self.addr, self.pid)
@@ -621,7 +645,7 @@ class AAPClient:
             self.rhid_set_feature(dev, 1, self.interval_us)   # feature 1 = Report Interval (µs)
             self.rhid_motion = dev
 
-    def start_tracking(self):
+    def start_tracking(self, retry=False):
         if self.pid == "2013" and not self.rhid_devs:   # AirPods 3 : RemoteHID uniquement
             self.rhid_host_connect()
             return
@@ -630,6 +654,12 @@ class AAPClient:
                 self.rhid_start()
             else:
                 self.rhid_host_connect()
+            return
+        if retry:
+            self.wx_svc = SVC_ACTIVITY if self.wx_svc == SVC_DEVMOTION6 else SVC_DEVMOTION6
+        if self.wx_svc == SVC_ACTIVITY:
+            self.stream(SVC_ACTIVITY, self.interval_us)
+            self.rhid_host_connect()
             return
         self.stream(SVC_ACTIVITY, 40000)
         time.sleep(0.25)
@@ -640,6 +670,12 @@ class AAPClient:
     def process(self, pkt):
         """Paquet AAP -> liste de blocs capteur de 58 o ; met à jour place / stem_events."""
         if pkt[:10] == WX_PREFIX:
+            for svc, err in wx_rejected_services(pkt):
+                if svc == SVC_DEVMOTION6 and self.wx_svc != SVC_ACTIVITY:
+                    log.info("SensorDataWX service 0x%02x rejeté (0x%08x) — bascule sur service 0x%02x",
+                             svc, err, SVC_ACTIVITY)
+                    self.wx_svc = SVC_ACTIVITY
+                    self.stream(SVC_ACTIVITY, self.interval_us)
             return motion_blocks(pkt)
         if pkt[:10] == RHID_PREFIX:
             blocks = []
@@ -693,7 +729,7 @@ class AAPClient:
             try:
                 if self.rhid_motion is not None:
                     self.rhid_set_feature(self.rhid_motion, 1, 0)
-                self.stream(SVC_DEVMOTION6, 0)
+                self.stream(self.wx_svc, 0)
                 if stem_restore:
                     self.send(PKT_STEM_EVENTS_OFF)
                 time.sleep(0.05)
@@ -1967,7 +2003,7 @@ def run(cfg, cfg_path, diag=False, web_port=8737, opentrack=False, joystick=Fals
                     wait = 20 if ctl.place == "case" else 4
                     if now - ctl.last_ht > wait and now - ctl.last_start_sent > wait:
                         log.info("Pas de données de mouvement — relance du flux")
-                        aap.start_tracking()
+                        aap.start_tracking(retry=True)
                         ctl.last_start_sent = now
                     # AirPods bloqués (plus d'annonce des capteurs alors qu'ils sont sortis du boîtier) :
                     # seule une reconnexion Bluetooth complète les débloque.

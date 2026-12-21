@@ -119,6 +119,33 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual(c.rhid_motion, 7)
         self.assertTrue(sent and sent[-1].endswith(bytes([2, 1]) + struct.pack("<I", 10000)))
 
+    def test_wx_devmotion6_rejected_falls_back_to_activity(self):
+        # Real AirPods Pro 2 (firmware 6357536) reply: svc 0x10 -> 0xE00002C2 (kIOReturnBadArgument)
+        pkt = bytes.fromhex(
+            "04000400170000001000190008900110014a08081010c28580800e4a08080e10c882958002"
+        )
+        self.assertEqual(m.wx_rejected_services(pkt), [(m.SVC_DEVMOTION6, 0xE00002C2)])
+        c = m.AAPClient("00:00:00:00:00:00", interval_us=10000)
+        sent = []
+        c.send = sent.append
+        c.process(pkt)
+        self.assertEqual(c.wx_svc, m.SVC_ACTIVITY)
+        self.assertEqual(len(sent), 1)
+        self.assertIn(bytes([0x08, m.SVC_ACTIVITY, 0x10, 0x02, 0x1A, 0x05, 0x01]) + struct.pack("<I", 10000), sent[0])
+        # Subsequent start_tracking() uses SVC_ACTIVITY directly without killing it
+        sent.clear()
+        c.start_tracking()
+        self.assertEqual(len(sent), 2)
+        self.assertIn(bytes([0x08, m.SVC_ACTIVITY, 0x10, 0x02]), sent[0])
+
+    def test_wx_retry_falls_back_to_activity_when_silent(self):
+        c = m.AAPClient("00:00:00:00:00:00", interval_us=10000)
+        sent = []
+        c.send = sent.append
+        c.start_tracking(retry=True)
+        self.assertEqual(c.wx_svc, m.SVC_ACTIVITY)
+        self.assertIn(bytes([0x08, m.SVC_ACTIVITY, 0x10, 0x02, 0x1A, 0x05, 0x01]) + struct.pack("<I", 10000), sent[0])
+
     def test_wx_public_vector(self):
         p = bytes.fromhex("04000400170000001000450008ff7f10013a3e08101a3a015021d8c7130d0000030043998d62bb00"
                           "0000006cb9a83eb5fc0300020001005e1003d37706fdff000001008d020d035c0034aac63786ff0000")
