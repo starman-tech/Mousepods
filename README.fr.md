@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://starman-tech.github.io/mousepods/">Site</a> ·
+  <a href="https://starman-tech.github.io/Mousepods/">Site</a> ·
   <a href="docs/DISCOVERIES.md">Découvertes</a> ·
   <a href="docs/REMOTEHID-PROTOCOL.md">Protocole RemoteHID</a> ·
   <a href="docs/AIRPODS3-SENSORS.md">Capteurs des AirPods 3</a> ·
@@ -33,12 +33,12 @@
 ## Démarrage rapide
 
 ```bash
-flatpak install --user https://starman-tech.github.io/mousepods/MousePods.flatpakref
+flatpak install --user https://starman-tech.github.io/Mousepods/MousePods.flatpakref
 ```
 
 Appaire tes AirPods avec le PC, ouvre **MousePods** et suis l'assistant. Les mises à jour arrivent
 par `flatpak update` ou ta logithèque. Pour avoir les nouveautés en avance, le canal test :
-`flatpak install --user https://starman-tech.github.io/mousepods/MousePods-test.flatpakref`. L'installation depuis le code est dans [Installer](#installer).
+`flatpak install --user https://starman-tech.github.io/Mousepods/MousePods-test.flatpakref`. L'installation depuis le code est dans [Installer](#installer).
 
 
 ## Ce qui est nouveau
@@ -89,10 +89,12 @@ Linux avec BlueZ, AirPods appairés, accès en écriture à `/dev/uinput` (accor
 | Appareil | État | Détails |
 |---|---|---|
 | AirPods 3 | ✅ vérifié sur le matériel | RemoteHID, jusqu'à ~210 Hz |
-| AirPods Pro 2 (Lightning et USB-C) | ✅ vérifié sur le matériel | SensorDataWX, ~100 Hz |
+| AirPods Pro 2 (Lightning et USB-C) | ✅ vérifié sur le matériel | SensorDataWX, ~100 Hz (service 0x0E sur certains firmwares Lightning, [#29](https://github.com/starman-tech/mousepods/issues/29)) |
 | AirPods Pro 3 | ✅ vérifié sur le matériel (@f3nr1l) | SensorDataWX, ~100 Hz |
+| AirPods 4 (sans réduction de bruit) | ✅ vérifié sur le matériel (@DynoW) | SensorDataWX, ~100 Hz |
+| AirPods (modèle A3531, identifiant 0x2036) | ⚠️ se connectent, pas encore de mouvement | [#33](https://github.com/starman-tech/mousepods/issues/33) |
 | AirPods Max (USB-C) | ❓ pas testé sous Linux | mêmes capteurs de mouvement RemoteHID que les AirPods 3, lus depuis macOS ([catalogue](docs/AIRPODSMAX-SENSORS.md)) ; [dis-nous ce que ça donne](https://github.com/starman-tech/mousepods/issues/new?template=device_report.yml) |
-| AirPods Pro (1re gén.), AirPods 4, AirPods Max (Lightning) | ❓ pas testé | ils ont les capteurs ; [dis-nous ce que ça donne](https://github.com/starman-tech/mousepods/issues/new?template=device_report.yml) |
+| AirPods Pro (1re gén.), AirPods 4 (réduction de bruit), AirPods Max (Lightning) | ❓ pas testé | ils ont les capteurs ; [dis-nous ce que ça donne](https://github.com/starman-tech/mousepods/issues/new?template=device_report.yml) |
 | AirPods 1 / 2 | ❌ | pas de capteurs de suivi de tête |
 | Sony WH/WF-1000XM5 et XM6, ULT Wear · Pixel Buds Pro / Pro 2 | ⚠️ expérimental | protocole HID standard d'Android, à tester : [docs/HEADSETS.md](docs/HEADSETS.md) |
 | Montre Garmin (module optionnel) | ⚠️ premiers essais | inclinaison du poignet, accéléromètre seul, 25 Hz |
@@ -105,9 +107,9 @@ Linux avec BlueZ, AirPods appairés, accès en écriture à `/dev/uinput` (accor
 | Pointeur (calibration par les coins) | ⚠️ | testé en simulation |
 | Mode glisse (écouteur sur la table) | ⚠️ | expérimental |
 | Gestes de tête et de mâchoire | ⚠️ | expérimental |
-| Page Jeux : les jeux Proton suivent la tête, sans OpenTrack | ✅ | testé dans Assetto Corsa et ETS2 |
+| Page Jeux : les jeux Proton suivent la tête, sans OpenTrack | ✅ | testé dans Assetto Corsa, ETS2 et DiRT Rally 2.0 (Wine) |
 | Sortie OpenTrack (UDP) | ✅ | testé dans Assetto Corsa sous Proton |
-| Manette virtuelle pour jeux natifs | ⚠️ | axes testés, pas encore en jeu |
+| Manette virtuelle pour jeux natifs | ✅ | testée dans War Thunder (version Linux) |
 | Démo cockpit 3D, sans jeu | ✅ | `/demo`, aussi en 3D côte à côte |
 | Lecteur vidéo 360° / VR (fichiers, YouTube) | ✅ | `/vr`, 3D côte à côte pour lunettes (testé sur Fat Shark Dominator V3) |
 | Extension navigateur (YouTube 360° sur youtube.com) | ⚠️ | nouvelle, voir [browser-extension/](browser-extension/README.md) |
@@ -122,6 +124,8 @@ Linux avec BlueZ, AirPods appairés, accès en écriture à `/dev/uinput` (accor
 | Assetto Corsa | Proton, page Jeux ou OpenTrack | AirPods Pro 2 | @henningnorden |
 | Euro Truck Simulator 2 | Proton Experimental, page Jeux | AirPods Pro 2 | @henningnorden |
 | Star Citizen | Wine (RSI Launcher, LUG Helper), pont installé à la main, table TrackIR « Enhanced » | AirPods Pro 3 | @f3nr1l |
+| War Thunder | version Linux, manette virtuelle | AirPods 4 | @DynoW |
+| DiRT Rally 2.0 | Lutris (Wine), page Jeux comme jeu Wine hors Steam, roulis inversé ([réglages](https://github.com/starman-tech/mousepods/issues/32)) | AirPods 4 | @DynoW |
 
 Testé dans un autre jeu ? [Raconte-nous](https://github.com/starman-tech/mousepods/issues/new?template=game_report.yml), il ira dans ce tableau.
 

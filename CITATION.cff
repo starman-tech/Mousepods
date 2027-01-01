@@ -14,7 +14,7 @@ date-released: 2026-11-04
 version: 1.0.0
 license: Apache-2.0
 repository-code: "https://github.com/starman-tech/mousepods"
-url: "https://starman-tech.github.io/mousepods/"
+url: "https://starman-tech.github.io/Mousepods/"
 keywords:
   - AirPods 3
   - AirPods head tracking

@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-16",
+  "updated": "2027-01-01",
   "how_to_add": "Add a line after a device report (https://github.com/starman-tech/mousepods/issues/new?template=device_report.yml). The website reads this file.",
   "tested": [
     {
@@ -41,6 +41,36 @@
       "details": "SensorDataWX, ~100 Hz · head calibration",
       "by": "f3nr1l",
       "date": "2026-11"
+    },
+    {
+      "device": "AirPods 4",
+      "model": "without ANC, 0x2019",
+      "kind": "earbuds",
+      "system": "Fedora 45, GNOME, Wayland (from source); CachyOS",
+      "result": "ok",
+      "details": "SensorDataWX, ~100 Hz · mouse, cockpit, spatial audio, War Thunder (virtual joystick), DiRT Rally 2.0 (Games page, Wine)",
+      "by": "DynoW",
+      "date": "2026-12"
+    },
+    {
+      "device": "AirPods Pro 2",
+      "model": "Lightning, A2698, firmware 6357536",
+      "kind": "earbuds",
+      "system": "Fedora 45 (from source)",
+      "result": "ok",
+      "details": "rejects SensorDataWX service 0x10, streams on 0x0E at ~100 Hz (fallback since #30)",
+      "by": "DynoW",
+      "date": "2026-12"
+    },
+    {
+      "device": "AirPods",
+      "model": "A3531, 0x2036",
+      "kind": "earbuds",
+      "system": "Fedora 45, KDE, Wayland",
+      "result": "partial",
+      "details": "connects (battery, ear state), no motion data yet (#33)",
+      "by": "mazzn",
+      "date": "2026-12"
     },
     {
       "device": "AirPods Pro 2",
@@ -110,12 +140,22 @@
       "notes": "SensorDataWX, ~100 Hz (one report so far)"
     },
     {
+      "family": "AirPods 4 (without ANC)",
+      "status": "supported",
+      "notes": "SensorDataWX, ~100 Hz (one report so far)"
+    },
+    {
+      "family": "AirPods (A3531, 0x2036)",
+      "status": "untested",
+      "notes": "connects, no motion data yet (#33)"
+    },
+    {
       "family": "AirPods Max (USB-C)",
       "status": "untested",
       "notes": "same RemoteHID motion sensors as AirPods 3 (read from macOS), Linux reports welcome"
     },
     {
-      "family": "AirPods Pro (1st gen), AirPods 4, AirPods Max (Lightning)",
+      "family": "AirPods Pro (1st gen), AirPods 4 (ANC), AirPods Max (Lightning)",
       "status": "untested",
       "notes": "they have the sensors, reports welcome"
     },

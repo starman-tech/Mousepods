@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://starman-tech.github.io/mousepods/">Website</a> ·
+  <a href="https://starman-tech.github.io/Mousepods/">Website</a> ·
   <a href="docs/DISCOVERIES.md">New findings</a> ·
   <a href="docs/REMOTEHID-PROTOCOL.md">RemoteHID protocol</a> ·
   <a href="docs/AIRPODS3-SENSORS.md">AirPods 3 sensors</a> ·
@@ -40,12 +40,12 @@
 ## Quick start
 
 ```bash
-flatpak install --user https://starman-tech.github.io/mousepods/MousePods.flatpakref
+flatpak install --user https://starman-tech.github.io/Mousepods/MousePods.flatpakref
 ```
 
 Pair your AirPods with the PC, open **MousePods**, and follow the first-run wizard. Updates come
 through `flatpak update` or your software center. Want the newest changes first? Use the test
-channel: `flatpak install --user https://starman-tech.github.io/mousepods/MousePods-test.flatpakref`. Running from source is under [Install](#install).
+channel: `flatpak install --user https://starman-tech.github.io/Mousepods/MousePods-test.flatpakref`. Running from source is under [Install](#install).
 
 ### Games, desktop app and Flatpak
 
@@ -175,10 +175,12 @@ with *Enable both*. Assetto Corsa follows the head in the cockpit camera.
 | Device | Status | Details |
 |---|---|---|
 | AirPods 3 | ✅ verified on hardware | RemoteHID, up to ~210 Hz |
-| AirPods Pro 2 (Lightning and USB-C) | ✅ verified on hardware | SensorDataWX, ~100 Hz |
+| AirPods Pro 2 (Lightning and USB-C) | ✅ verified on hardware | SensorDataWX, ~100 Hz (service 0x0E on some Lightning firmwares, [#29](https://github.com/starman-tech/mousepods/issues/29)) |
 | AirPods Pro 3 | ✅ verified on hardware (@f3nr1l) | SensorDataWX, ~100 Hz |
+| AirPods 4 (without ANC) | ✅ verified on hardware (@DynoW) | SensorDataWX, ~100 Hz |
+| AirPods (model A3531, product ID 0x2036) | ⚠️ connects, no motion data yet | [#33](https://github.com/starman-tech/mousepods/issues/33) |
 | AirPods Max (USB-C) | ❓ untested on Linux | same RemoteHID motion sensors as AirPods 3, read from macOS ([catalog](docs/AIRPODSMAX-SENSORS.md)); [report how it goes](https://github.com/starman-tech/mousepods/issues/new?template=device_report.yml) |
-| AirPods Pro (1st gen), AirPods 4, AirPods Max (Lightning) | ❓ untested | they have the sensors; [report how it goes](https://github.com/starman-tech/mousepods/issues/new?template=device_report.yml) |
+| AirPods Pro (1st gen), AirPods 4 (ANC), AirPods Max (Lightning) | ❓ untested | they have the sensors; [report how it goes](https://github.com/starman-tech/mousepods/issues/new?template=device_report.yml) |
 | AirPods 1 / 2 | ❌ | no head-tracking sensors |
 | Sony WH/WF-1000XM5 and XM6, ULT Wear · Pixel Buds Pro / Pro 2 | ⚠️ experimental | Android's head-tracker HID, needs testing: [docs/HEADSETS.md](docs/HEADSETS.md) |
 | Garmin watch (optional module) | ⚠️ first tests | wrist tilt, accelerometer only, 25 Hz ([below](#garmin-watch-as-a-mouse-optional)) |
@@ -191,9 +193,9 @@ with *Enable both*. Assetto Corsa follows the head in the cockpit camera.
 | Pointer mode (corner calibration) | ⚠️ | tested in simulation |
 | Glide mode (slide a bud on the table) | ⚠️ | experimental, will never match an optical mouse |
 | Head and jaw gestures | ⚠️ | experimental |
-| Games page: Proton games follow your head, no opentrack | ✅ | tested in Assetto Corsa and ETS2 |
+| Games page: Proton games follow your head, no opentrack | ✅ | tested in Assetto Corsa, ETS2 and DiRT Rally 2.0 (Wine) |
 | opentrack output (UDP) | ✅ | tested in Assetto Corsa under Proton |
-| Virtual joystick for native games | ⚠️ | axes tested, not yet tried in a game |
+| Virtual joystick for native games | ✅ | tested in War Thunder (native Linux) |
 | 3D cockpit demo, no game needed | ✅ | `/demo`, also side-by-side 3D |
 | 360° / VR video player (local files, YouTube) | ✅ | `/vr`, side-by-side 3D for goggles (tested on Fat Shark Dominator V3) |
 | Browser extension (YouTube 360° on youtube.com) | ⚠️ | new, see [browser-extension/](browser-extension/README.md) |
@@ -208,6 +210,8 @@ with *Enable both*. Assetto Corsa follows the head in the cockpit camera.
 | Assetto Corsa | Proton, Games page or opentrack | AirPods Pro 2 | @henningnorden |
 | Euro Truck Simulator 2 | Proton Experimental, Games page | AirPods Pro 2 | @henningnorden |
 | Star Citizen | Wine (RSI Launcher, LUG Helper), bridge set up by hand, TrackIR "Enhanced" table | AirPods Pro 3 | @f3nr1l |
+| War Thunder | native Linux, virtual joystick | AirPods 4 | @DynoW |
+| DiRT Rally 2.0 | Lutris (Wine), Games page as a non-Steam Wine game, roll inverted ([settings](https://github.com/starman-tech/mousepods/issues/32)) | AirPods 4 | @DynoW |
 
 Tried it in another game? [Tell us](https://github.com/starman-tech/mousepods/issues/new?template=game_report.yml), it goes in this table.
 
