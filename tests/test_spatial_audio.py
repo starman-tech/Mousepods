@@ -443,8 +443,8 @@ class Commands(unittest.TestCase):
         self.assertEqual(c[-1], "-")
 
     def test_playback_never_targets_itself(self):
-        c = sa.playback_command("bluez_output.40_DA_5C_BD_69_73.1")
-        self.assertEqual(c[c.index("--target") + 1], "bluez_output.40_DA_5C_BD_69_73.1")
+        c = sa.playback_command("bluez_output.AA_BB_CC_DD_EE_01.1")
+        self.assertEqual(c[c.index("--target") + 1], "bluez_output.AA_BB_CC_DD_EE_01.1")
         props = c[c.index("-P") + 1]
         self.assertIn("node.dont-reconnect = true", props)
         self.assertEqual(c[c.index("--format") + 1], "f32")
@@ -499,8 +499,8 @@ class FollowOutputTests(unittest.TestCase):
 
     def test_moves_from_speakers_to_airpods(self):
         e = self.engine("alsa_output.speaker")
-        self.assertTrue(self.follow(e, "bluez_output.40_DA_5C_BD_69_73.1"))
-        self.assertEqual(e.output, "bluez_output.40_DA_5C_BD_69_73.1")
+        self.assertTrue(self.follow(e, "bluez_output.AA_BB_CC_DD_EE_01.1"))
+        self.assertEqual(e.output, "bluez_output.AA_BB_CC_DD_EE_01.1")
         e._kill_play.assert_called_once()
 
     def test_stays_when_already_on_airpods_or_nothing_better(self):
@@ -710,7 +710,7 @@ class Sinks(unittest.TestCase):
         d = [node(1, "alsa_output.speaker"), node(2, sa.OWN_SINK), node(5, "mousepods_spatial_test"),
              node(3, sa.OWN_OUTPUT, "Stream/Output/Audio")]
         if bluez:
-            d.append(node(4, "bluez_output.40_DA_5C_BD_69_73.1"))
+            d.append(node(4, "bluez_output.AA_BB_CC_DD_EE_01.1"))
         d.append({"id": 9, "type": "PipeWire:Interface:Link",
                   "info": {"output-node-id": 3, "input-node-id": 1}})
         d.append({"id": 0, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"},
@@ -721,7 +721,7 @@ class Sinks(unittest.TestCase):
         return d
 
     def test_prefers_bluez(self):
-        self.assertEqual(sa.find_output_sink(True, self.dump()), "bluez_output.40_DA_5C_BD_69_73.1")
+        self.assertEqual(sa.find_output_sink(True, self.dump()), "bluez_output.AA_BB_CC_DD_EE_01.1")
 
     def test_default_when_no_bluez(self):
         self.assertEqual(sa.find_output_sink(True, self.dump(bluez=False)), "alsa_output.speaker")
@@ -752,7 +752,7 @@ def node(i, name, desc, cls="Audio/Sink"):
             "info": {"props": {"node.name": name, "node.description": desc, "media.class": cls}}}
 
 
-AIRPODS = "bluez_output.40_DA_5C_BD_69_73.1"
+AIRPODS = "bluez_output.AA_BB_CC_DD_EE_01.1"
 JBL = "bluez_output.F8_5C_7D_00_11_22.1"
 
 
