@@ -35,6 +35,19 @@
   </screenshots>
   <!-- newest first; a release tag needs an entry with a description (release_notes.py check) -->
   <releases>
+    <release version="1.7.0" date="2027-01-01">
+      <description>
+        <p>Louder spatial audio, more AirPods, and a speaker mode to try.</p>
+        <ul>
+          <li>Spatial audio: the AirPods now play at full volume and the volume slider sets the level; they could stay nearly silent with every slider at max</li>
+          <li>AirPods Pro 2 with some Lightning firmwares get head tracking again: they only stream on another sensor service (thanks DynoW)</li>
+          <li>AirPods 4 (without noise cancelling) confirmed working</li>
+          <li>Experimental: spatial audio with a Bluetooth speaker in front, the speaker plays the centre and the bass, the AirPods the width and the surround</li>
+          <li>When the AirPods drop for a few seconds the sound waits for them instead of going to an HDMI screen, and quitting no longer leaves the MousePods Spatial output behind</li>
+          <li>The install link on the website works again</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.6.2" date="2026-11-17">
       <description>
         <p>Spatial audio follows your AirPods.</p>
