@@ -1049,6 +1049,12 @@ class WebUI:
                     err = spatial_test.play(m.data_dir())
                     if err:
                         return self._json({"error": err}, 500)
+                elif self.path == "/api/spatial/sync":     # clicks on the speaker and in the AirPods
+                    sp = getattr(ui.ctl, "spatial", None)
+                    if not (sp and ui.ctl.spatial_status().get("active")):
+                        return self._json({"error": tr("srv.error.spatial_off"), "code": "spatial_off"}, 409)
+                    if sp.sync_test():
+                        return self._json({"error": tr("srv.error.no_speaker"), "code": "no_speaker"}, 409)
                 elif self.path == "/api/reconnect":
                     ui.q.put(("reconnect",))
                 elif self.path == "/api/record":

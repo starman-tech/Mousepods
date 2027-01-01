@@ -42,6 +42,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import signal
 import struct
@@ -77,10 +78,21 @@ DEFAULTS = {
     "intensity": 0.75,      # 1 = fully binaural, 0 = plain stereo downmix
     "make_default": True,   # make "MousePods Spatial" the default output while it runs
     "gain_db": 0.0,         # overall level (a limiter keeps it under full scale)
+    "full_output_volume": True,  # real output at 100 %, the volume slider is our sink's
     "output": None,         # node.name of the sink to render onto; None = AirPods, else default
     "hrtf": None,           # path of a .sofa file; None = the first one found (see find_hrtf)
     "sink_name": OWN_SINK,  # node.name of the virtual sink (only tests change it)
+    # a real speaker (JBL Flip...) in front, played together with the AirPods (SpeakerSplit)
+    "speaker": False,           # on: the speaker plays the centre, the AirPods width + surround
+    "speaker_sink": None,       # node.name of the speaker; None = a Bluetooth "JBL", else another one
+    "speaker_delay_ms": 0.0,    # > 0: the speaker is heard later, the AirPods wait; < 0: the reverse
+    "speaker_level": 1.0,       # speaker level against the AirPods
+    "speaker_front": 0.25,      # how much of the centre the AirPods also play
+    "speaker_surround": 0.6,    # rear ambience made from a stereo source
 }
+OUTPUT_GRACE_S = 10.0                           # a Bluetooth output that drops comes back in ~6 s
+SYNC_PERIOD_S = 0.6                             # click test: one click every
+SYNC_SECONDS = 12.0
 
 
 # ------------------------------------------------------------------ directions for the EQ
@@ -352,13 +364,46 @@ def default_metadata(dump, key):
     return None
 
 
-def find_output_sink(prefer_bluez=True, dump=None):
+_PCT = re.compile(r"(\d+(?:\.\d+)?)%")
+_WP_VOL = re.compile(r"Volume:\s*([0-9.]+)")
+
+
+def sink_volume(name, dump=None):
+    """Volume of a sink by node.name (1.0 = 100 %), or None when it cannot be read."""
+    if shutil.which("pactl"):
+        m = _PCT.search(_run(["pactl", "get-sink-volume", name]))
+        if m:
+            return float(m.group(1)) / 100.0
+    if shutil.which("wpctl"):
+        nid = find_node(pw_dump() if dump is None else dump, name)
+        if nid is not None:
+            m = _WP_VOL.search(_run(["wpctl", "get-volume", str(nid)]))
+            if m:
+                return float(m.group(1))
+    return None
+
+
+def set_sink_volume(name, vol, dump=None):
+    """Set a sink's volume by node.name (1.0 = 100 %). True when it worked."""
+    vol = max(0.0, float(vol))
+    if shutil.which("pactl") and _run_ok(["pactl", "set-sink-volume", name, f"{vol * 100:.0f}%"]):
+        return True
+    if shutil.which("wpctl"):
+        nid = find_node(pw_dump() if dump is None else dump, name)
+        if nid is not None:
+            return _run_ok(["wpctl", "set-volume", str(nid), f"{vol:.3f}"])
+    return False
+
+
+def find_output_sink(prefer_bluez=True, dump=None, exclude=(), fallback=None):
     """node.name of the sink to render onto: a connected Bluetooth (AirPods) sink if any, else
-    the current default sink. Never our own sink."""
+    the current default sink, else `fallback` (the default before ours), else a sink that is not
+    HDMI (a screen often has no speakers). Never our own sink, nor one in `exclude`."""
     dump = pw_dump() if dump is None else dump
     def own(n):                         # our sink, its streams, test instances
-        return bool(n) and n.startswith(OWN_SINK)
+        return bool(n) and (n.startswith(OWN_SINK) or n in exclude)
     names = [n for _, n, _ in sinks(dump) if n and not own(n)]
+    names.sort(key=lambda n: "hdmi" in n.lower())     # stable: HDMI outputs last
     default = default_metadata(dump, "default.audio.sink")
     if not default and shutil.which("pactl"):
         default = _run(["pactl", "get-default-sink"]).strip() or None
@@ -368,7 +413,37 @@ def find_output_sink(prefer_bluez=True, dump=None):
             return default if default in bt else bt[0]     # several headsets: the default one
     if default and not own(default) and (not names or default in names):
         return default
+    if fallback and fallback in names:
+        return fallback
     return names[0] if names else None
+
+
+def is_call_profile(dump, name):
+    """True when the sink `name` is a Bluetooth headset in its call profile (HFP/HSP: mono,
+    16 kHz), where a side-only feed cancels out."""
+    for o in dump:
+        p = _node_props(o)
+        if p is not None and p.get("node.name") == name:
+            return str(p.get("api.bluez5.profile", "")).startswith("headset")
+    return False
+
+
+def find_speaker_sink(dump, configured=None, exclude=()):
+    """node.name of the real speaker to play with the AirPods, or None: the configured one when
+    it is there, else a sink called "JBL..." (Bluetooth or USB), else a Bluetooth sink that is not
+    AirPods. Never our own sink, nor one in `exclude` (the AirPods output)."""
+    cand = [(n, d or "") for _, n, d in sinks(dump)
+            if n and not n.startswith(OWN_SINK) and n not in exclude]
+    if configured:
+        return configured if any(n == configured for n, _ in cand) else None
+    for n, d in cand:                   # by name, Bluetooth or USB cable (JBL Flip 7: USB-C audio)
+        if "jbl" in d.lower():
+            return n
+    bt = [(n, d) for n, d in cand if n.startswith("bluez_output.")]
+    for n, d in bt:
+        if "airpods" not in d.lower():
+            return n
+    return None
 
 
 def _null_sink_plugin():
@@ -416,6 +491,7 @@ def capture_command(sink=OWN_SINK):
     """pw-record of the sink's monitor: f32, 8 channels, WAV container on stdout."""
     props = (f"{{ stream.capture.sink = true node.name = {_q(sink + '.capture')} "
              f"node.description = {_q(DESCRIPTION + ' (capture)')} node.dont-reconnect = true "
+             f"state.restore-props = false "
              f"application.name = {_q(DESCRIPTION)} }}")
     return ["pw-record", "--target", sink, "-P", props, "--rate", str(RATE), "--channels", "8",
             "--channel-map", ",".join(CHANNELS), "--format", "f32", "--latency", str(BLOCK), "-"]
@@ -437,15 +513,19 @@ def raw_flag(tool="pw-play"):
     return _RAW_FLAG[tool]
 
 
-def playback_command(output, sink=OWN_SINK):
-    """pw-play of the binaural stereo (raw f32 on stdin) onto `output`, never onto our own sink."""
+def playback_command(output, sink=OWN_SINK, channels=2, role="output"):
+    """pw-play of the binaural stereo (raw f32 on stdin) onto `output`, never onto our own sink.
+    role "speaker": the mono feed of the real speaker (channels=1)."""
     if not output or output == sink:
         raise ValueError("the spatial output needs a real sink, never itself")
-    props = (f"{{ node.name = {_q(sink + '.output')} node.description = {_q(DESCRIPTION + ' (output)')} "
-             f"node.dont-reconnect = true "
+    props = (f"{{ node.name = {_q(sink + '.' + role)} node.description = {_q(DESCRIPTION + ' (' + role + ')')} "
+             f"node.dont-reconnect = true state.restore-props = false "
              f"application.name = {_q(DESCRIPTION)} media.role = Music }}")
+    # full volume, never a level remembered for this stream (a restored 27 % made the AirPods
+    # nearly silent with every slider at max): the level is set on our sink
     return ["pw-play", *raw_flag("pw-play"), "--target", output, "-P", props, "--rate", str(RATE),
-            "--channels", "2", "--format", "f32", "--latency", str(BLOCK), "-"]
+            "--channels", str(int(channels)), "--format", "f32", "--latency", str(BLOCK),
+            "--volume", "1.0", "-"]
 
 
 def pipe_pending(fd):
@@ -477,6 +557,61 @@ def links_into(dump, src_name, dst_name):
 
 
 # ------------------------------------------------------------------ the running service
+class _Player:
+    """A pw-play fed block by block (the real speaker's mono feed). Restarted at most once a
+    second when it dies; blocks are dropped rather than queued when the output is slower."""
+
+    def __init__(self, sink, role, channels):
+        self.sink, self.role, self.channels = sink, role, channels
+        self.output = None
+        self.present = False
+        self.proc = None
+        self.last_spawn = 0.0
+        self.dropped = 0
+        self.lock = threading.Lock()
+
+    def kill(self):
+        with self.lock:
+            p, self.proc = self.proc, None
+        if p:
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+            _terminate(p, group=True)
+
+    def write(self, frames, stopping=False):
+        """Never raises; returns an error text or None."""
+        with self.lock:
+            p = self.proc
+        if p is None or p.poll() is not None:
+            if p is not None:
+                self.kill()
+            if (stopping or not self.output or not self.present
+                    or time.monotonic() - self.last_spawn < RESPAWN_S):
+                return None
+            self.last_spawn = time.monotonic()
+            try:
+                p = subprocess.Popen(playback_command(self.output, self.sink, self.channels, self.role),
+                                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
+                _set_pipe_size(p.stdin.fileno(), 16384)
+                p.stdin.write(sr.encode_f32(np.zeros((BLOCK * PREFILL_BLOCKS, self.channels))))
+            except (OSError, ValueError) as e:
+                return f"pw-play ({self.role}): {e}"
+            with self.lock:
+                self.proc = p
+        data = sr.encode_f32(frames)
+        try:
+            if pipe_pending(p.stdin.fileno()) > MAX_PIPE_BLOCKS * len(data):
+                self.dropped += 1
+                return None
+            p.stdin.write(data)
+        except (OSError, ValueError):
+            self.kill()
+        return None
+
+
 class SpatialAudio:
     """Owns the sink (pw-cli), the capture (pw-record), the playback (pw-play) and the render
     thread. cfg keys: see DEFAULTS. Typical use:
@@ -513,6 +648,16 @@ class SpatialAudio:
         self._blocks = 0
         self._dropped = 0
         self._cpu_s = 0.0
+        self._out_vols = {}         # output -> its volume before we put it at 100 %
+        self._spk = _Player(self.sink, "speaker", 1)   # the real speaker, when "speaker" is on
+        self._split = sr.SpeakerSplit()
+        self._ear_delay = sr.DelayLine(2)
+        self._spk_delay = sr.DelayLine(1)
+        self._spk_limiter = sr.Limiter(RATE)
+        self._out_call = False      # the AirPods are in their call profile (mono): no split
+        self._sync_until = 0.0      # click test running until (monotonic)
+        self._sync_frame = 0
+        self._configure_speaker()
 
     # ---- public API
     def start(self, output_sink=None):
@@ -529,6 +674,29 @@ class SpatialAudio:
             self._teardown(restore_default=True)
             raise RuntimeError(str(e)) from e
 
+    def configure(self, cfg):
+        """Settings that change live, without a new graph: intensity and the speaker."""
+        for k in ("intensity", "speaker", "speaker_sink", "speaker_delay_ms", "speaker_level",
+                  "speaker_front", "speaker_surround"):
+            if k in (cfg or {}):
+                self.cfg[k] = cfg[k]
+        if self.renderer is not None:
+            self.renderer.intensity = min(max(float(self.cfg.get("intensity", 0.75)), 0.0), 1.0)
+        self._configure_speaker()
+        if self._sink_cli:
+            self._find_speaker(pw_dump())
+
+    def sync_test(self, seconds=SYNC_SECONDS):
+        """Clicks, the same on the speaker and in the AirPods (no 3D), to set speaker_delay_ms
+        by ear until they fuse. Returns an error text or None."""
+        if not self._sink_cli:
+            return "spatial audio is off"
+        if not (self.cfg.get("speaker") and self._spk.output and self._spk.present):
+            return "no speaker"
+        self._sync_frame = 0
+        self._sync_until = time.monotonic() + float(seconds)
+        return None
+
     def set_pose(self, yaw, pitch):
         """Latest head pose (degrees; yaw + = turned right, pitch + = looking up). Cheap and
         thread-safe; the renderer smooths it and uses it at the next block. Never raises."""
@@ -544,14 +712,17 @@ class SpatialAudio:
     def set_output(self, output_sink=None):
         """Render onto another sink (e.g. the AirPods just connected). Only the playback
         stream is restarted; None = pick again (AirPods, else the default sink)."""
-        out = output_sink or find_output_sink(True)
+        out = output_sink or find_output_sink(True, None, self._exclude())
         if not out or out == self.sink:
             self.error = "no output sink to render onto"
             return
-        self.output = out
+        old, self.output = self.output, out
         self._output_present = True
         self.error = None
         self._kill_play()               # the render thread starts a new one at the next block
+        if self._sink_cli and old != out:
+            self._release_volume(old)
+            self._claim_volume(out)
 
     def stop(self):
         """Stop everything and give the previous default sink back. Safe to call twice."""
@@ -566,7 +737,11 @@ class SpatialAudio:
                 "blocks": self._blocks, "dropped": self._dropped,
                 "render_cpu_s": round(self._cpu_s, 3),
                 "hrtf": os.path.basename(self.hrtf_path) if self.hrtf_path else None,
-                "intensity": self.renderer.intensity if self.renderer else None}
+                "intensity": self.renderer.intensity if self.renderer else None,
+                "speaker_enabled": bool(self.cfg.get("speaker")),
+                "speaker": self._spk.output if self.cfg.get("speaker") else None,
+                "speaker_present": bool(self.cfg.get("speaker") and self._spk.output and self._spk.present),
+                "sync_test": time.monotonic() < self._sync_until}
 
     # ---- start / stop internals
     def _start(self, output_sink):
@@ -585,7 +760,8 @@ class SpatialAudio:
         dump = pw_dump()
         if find_node(dump, self.sink) is not None:
             raise RuntimeError(f"a sink named {self.sink} already exists")
-        out = output_sink or self.cfg.get("output") or find_output_sink(True, dump)
+        self._find_speaker(dump)
+        out = output_sink or self.cfg.get("output") or find_output_sink(True, dump, self._exclude())
         if not out or out == self.sink:
             raise RuntimeError("no output sink to render onto")
         self.output = out
@@ -606,6 +782,7 @@ class SpatialAudio:
         if self.node_id is None:
             raise RuntimeError("the MousePods Spatial sink did not appear")
         self._sink_present = True
+        self._claim_volume(out, transfer=True)
         if self.cfg.get("make_default", True):
             self._make_default(dump)
         self._output_present = True
@@ -626,6 +803,12 @@ class SpatialAudio:
                 t.join(timeout=3.0)
         self._threads = []
         self._kill_play()
+        self._spk.kill()
+        if self._out_vols and self._sink_present:     # before the sink (and its volume) goes
+            level = sink_volume(self.sink)
+            self._release_volume(self.output, None if level is None else min(level, 1.0))
+        for name in list(self._out_vols):
+            self._release_volume(name)
         rec, self._rec = self._rec, None
         if rec:
             _terminate(rec, group=True)
@@ -747,10 +930,14 @@ class SpatialAudio:
                 with self._lock:
                     yaw, pitch = self._pose
                 t0 = time.thread_time()
-                out = self.renderer.process(x, yaw, pitch)
+                out, spk = self._render(x, yaw, pitch)
                 self._cpu_s += time.thread_time() - t0
                 self._blocks += 1
                 self._write_block(out)
+                if spk is not None:
+                    err = self._spk.write(spk, self._stop.is_set())
+                    if err:
+                        self.error = err
             except EOFError:
                 self._rec = None
             except Exception as e:  # noqa: BLE001  (never let the render thread die)
@@ -758,6 +945,57 @@ class SpatialAudio:
                     self.error = f"spatial render: {e}"
                     log.warning("spatial audio: %s", e)
                     self._stop.wait(0.5)
+
+    def _render(self, x, yaw, pitch):
+        """One block -> (AirPods stereo, speaker mono or None)."""
+        if not (self.cfg.get("speaker") and self._spk.output and self._spk.present) or self._out_call:
+            return self.renderer.process(x, yaw, pitch), None
+        if time.monotonic() < self._sync_until:     # click test: same click, no 3D, both outputs
+            c = sr.click_train(len(x), self._sync_frame, int(SYNC_PERIOD_S * RATE))
+            self._sync_frame += len(x)
+            ear, spk = np.stack([c, c], axis=1), c[:, None]
+        else:
+            ear8, spk = self._split.process(x)
+            ear = self.renderer.process(ear8, yaw, pitch)
+        d = int(round(float(self.cfg.get("speaker_delay_ms") or 0.0) * RATE / 1000.0))
+        self._ear_delay.set(max(d, 0))          # speaker late: the AirPods wait for it
+        self._spk_delay.set(max(-d, 0))         # AirPods late: the speaker waits
+        ear = self._ear_delay.process(ear)
+        spk, _ = self._spk_limiter.process(self._spk_delay.process(spk))
+        return np.asarray(ear, dtype=np.float32), spk.astype(np.float32)
+
+    # ---- speaker
+    def _configure_speaker(self):
+        c = self.cfg
+        self._split.front = float(c.get("speaker_front", 0.25) or 0.0)
+        self._split.surround = float(c.get("speaker_surround", 0.6) or 0.0)
+        self._split.level = float(c.get("speaker_level", 1.0) if c.get("speaker_level") is not None else 1.0)
+        if not c.get("speaker"):
+            self._spk.output, self._spk.present = None, False
+            self._spk.kill()
+            self._sync_until = 0.0
+
+    def _exclude(self):
+        return (self._spk.output,) if self.cfg.get("speaker") and self._spk.output else ()
+
+    def _find_speaker(self, dump):
+        """Pick (or drop) the speaker from the graph; restarts its stream when it changes. When
+        the render output is the speaker itself (spatial audio was on the JBL before the AirPods
+        came), the output moves onto other earbuds, or the speaker is not used."""
+        if not self.cfg.get("speaker") or not dump:
+            return
+        name = find_speaker_sink(dump, self.cfg.get("speaker_sink"))
+        if name and name == self.output:
+            alt = find_output_sink(True, dump, (name,))
+            if (alt and alt.startswith("bluez_output.") and getattr(self, "_auto_output", False)):
+                self.set_output(alt)
+            else:
+                name = None
+        if name != self._spk.output:
+            log.info("spatial audio: speaker %s -> %s", self._spk.output, name)
+            self._spk.kill()
+            self._spk.output = name or None
+        self._spk.present = bool(name)
 
     def _health_loop(self):
         while not self._stop.wait(HEALTH_S):
@@ -782,7 +1020,20 @@ class SpatialAudio:
         if links_into(dump, self.sink + ".output", self.sink):
             log.warning("spatial audio: output was linked into its own sink, stopping it")
             self._kill_play()
+        if links_into(dump, self.sink + ".speaker", self.sink):
+            log.warning("spatial audio: speaker feed was linked into its own sink, stopping it")
+            self._spk.kill()
+        self._find_speaker(dump)
+        call = is_call_profile(dump, self.output)
+        if call != self._out_call:
+            log.info("spatial audio: %s %s", self.output, "in its call profile (mono): speaker split off"
+                     if call else "back in A2DP")
+            self._out_call = call
         present = find_node(dump, self.output) is not None
+        if present:
+            self._gone_since = None
+        elif getattr(self, "_gone_since", None) is None:
+            self._gone_since = time.monotonic()
         if self._follow_output(dump, present):
             return
         if present != self._output_present:
@@ -790,6 +1041,8 @@ class SpatialAudio:
             self.error = None if present else f"output {self.output} is gone"
             if not present:
                 self._kill_play()
+            else:                       # reconnected AirPods come back at their own volume
+                self._claim_volume(self.output)
 
     def _follow_output(self, dump, present):
         """With no output chosen in the settings, follow the AirPods: move onto a Bluetooth sink
@@ -797,7 +1050,10 @@ class SpatialAudio:
         AirPods got nothing), and onto the next best sink when ours goes away."""
         if not getattr(self, "_auto_output", False):
             return False
-        best = find_output_sink(True, dump)
+        gone = getattr(self, "_gone_since", None)
+        if not present and gone is not None and time.monotonic() - gone < OUTPUT_GRACE_S:
+            return False                # the AirPods reconnecting: wait for them, not HDMI
+        best = find_output_sink(True, dump, self._exclude(), self._prev_default)
         if not best or best == self.output or best == self.sink:
             return False
         if present and not (best.startswith("bluez_output.")
@@ -806,6 +1062,32 @@ class SpatialAudio:
         log.info("spatial audio: output %s -> %s", self.output, best)
         self.set_output(best)
         return True
+
+    # ---- output volume
+    def _claim_volume(self, out, transfer=False):
+        """Put the real output at 100 % so the volume slider (which moves our sink) can reach full
+        level: a Bluetooth sink left at 54 % kept the AirPods quiet with the slider at max. With
+        `transfer`, our sink takes the output's old level so nothing jumps at start."""
+        if not out or out == self.sink or not self.cfg.get("full_output_volume", True):
+            return
+        v = sink_volume(out)
+        if v is None or v >= 0.995:
+            return
+        if set_sink_volume(out, 1.0):
+            self._out_vols.setdefault(out, v)
+            if transfer:
+                set_sink_volume(self.sink, v)
+            log.info("spatial audio: %s volume %.0f%% -> 100%%", out, v * 100)
+
+    def _release_volume(self, out, level=None):
+        """Give an output its volume back (or `level`, where the slider is now) unless the user
+        changed it meanwhile."""
+        prev = self._out_vols.pop(out, None) if out else None
+        if prev is None:
+            return
+        cur = sink_volume(out)
+        if cur is not None and abs(cur - 1.0) < 0.01:
+            set_sink_volume(out, prev if level is None else level)
 
     # ---- default sink
     def _make_default(self, dump):

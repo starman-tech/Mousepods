@@ -173,7 +173,7 @@ class Renderer:
         self._prev = [None] * len(CHANNELS)          # direction each channel used last block
         self._tail = np.zeros((2, nfft - block))     # overlap-add tail of the binaural path
         self._pose = None                            # smoothed (yaw, pitch)
-        self._lim = 1.0                              # limiter gain
+        self._limiter = Limiter(rate)
         self.stats = {"blocks": 0, "ffts": 0, "iffts": 0, "fetches": 0, "limited": 0}
         self.last_active = []
         w = np.ones(nfft)
@@ -238,7 +238,7 @@ class Renderer:
             # digital silence with nothing left ringing: no FFT at all
             for k in range(len(CHANNELS)):
                 self._prev[k] = None
-            self._lim = min(1.0, self._lim * 10 ** (RELEASE_DB_S * b / self.rate / 20))
+            self._limiter.idle(b)
             return np.zeros((b, 2), dtype=np.float32)
 
         y_new = y_old = None
@@ -291,15 +291,30 @@ class Renderer:
             full = np.concatenate([self._dry_buf, dry])
             dry, self._dry_buf = full[:b], full[b:]
         out = (self.intensity * binaural + (1 - self.intensity) * dry) * self.gain
-        return self._limit(out).astype(np.float32)
+        out, limited = self._limiter.process(out)
+        self.stats["limited"] += limited
+        return out.astype(np.float32)
 
-    def _limit(self, out):
+
+class Limiter:
+    """Block peak limiter: gain ramps inside the block (fast attack, slow release), then a soft
+    knee, so the output stays under full scale without clicks."""
+
+    def __init__(self, rate=RATE):
+        self.rate, self.gain = rate, 1.0
+
+    def idle(self, n):
+        """n frames of silence: only the release goes on."""
+        self.gain = min(1.0, self.gain * 10 ** (RELEASE_DB_S * n / self.rate / 20))
+
+    def process(self, out):
+        """(n, ch) -> (limited (n, ch), 1 if the gain was touched else 0)."""
         peak = float(np.max(np.abs(out))) if out.size else 0.0
         target = min(1.0, CEILING / peak) if peak > 0 else 1.0
-        g0 = self._lim
+        g0 = self.gain
         n = len(out)
         if target >= 1.0 and g0 >= 1.0:
-            return out                                           # nothing to do (the usual case)
+            return out, 0                                        # nothing to do (the usual case)
         if target < g0:                                          # attack: fast ramp, then hold
             g1 = target
             a = min(ATTACK, n)
@@ -308,9 +323,96 @@ class Renderer:
         else:                                                    # release: slow, across the block
             g1 = min(target, g0 * 10 ** (RELEASE_DB_S * n / self.rate / 20))
             ramp = np.linspace(g0, g1, n, endpoint=False)
-        self._lim = g1
-        self.stats["limited"] += 1
-        return soft_knee(out * ramp[:, None])
+        self.gain = g1
+        shape = (n,) + (1,) * (out.ndim - 1)
+        return soft_knee(out * ramp.reshape(shape)), 1
+
+
+# ------------------------------------------------------------------ speaker + earbuds
+class DelayLine:
+    """Delays a stream of (n, ch) blocks by a whole number of frames (0 = pass through).
+    Changing the delay keeps what is buffered: the stream jumps once, then stays continuous."""
+
+    def __init__(self, channels, frames=0):
+        self.channels = channels
+        self.frames = 0
+        self._buf = np.zeros((0, channels))
+        self.set(frames)
+
+    def set(self, frames):
+        frames = max(0, int(frames))
+        if frames == self.frames:
+            return
+        if frames > self.frames:
+            self._buf = np.concatenate([np.zeros((frames - self.frames, self.channels)), self._buf])
+        else:
+            self._buf = self._buf[self.frames - frames:]
+        self.frames = frames
+
+    def process(self, x):
+        if not self.frames:
+            return x
+        full = np.concatenate([self._buf, np.asarray(x, dtype=np.float64).reshape(len(x), -1)])
+        out, self._buf = full[:len(x)], full[len(x):]
+        return out
+
+
+AMBIENCE_DELAY_S = 0.012                       # rear ambience behind the direct sound
+AMBIENCE_CUTOFF = 7000.0                       # Hz, rear ambience is darker
+
+
+class SpeakerSplit:
+    """Splits a 7.1 block between one real mono speaker in front (JBL Flip...) and the earbuds.
+
+    The speaker gets the centre of the image: mid (L + R) / 2, centre and LFE. The earbuds get
+    what a mono speaker cannot give, to be rendered binaurally (still room-fixed): the side
+    (L - R) / 2 at the front pair (+S left, -S right: mid from the speaker + side from the earbuds
+    rebuilds left and right), a little of the mid (`front`) so the image holds when the speaker is
+    far, and the surround. Plain stereo has no surround: it is made from the side, delayed and
+    darker, in opposite polarity on the two rear speakers (`surround` = its level). Open earbuds
+    (AirPods 3) let the room through, so both are heard together."""
+
+    def __init__(self, front=0.25, surround=0.6, level=1.0, rate=RATE):
+        self.front, self.surround, self.level = float(front), float(surround), float(level)
+        self.rate = rate
+        self._delay = int(round(AMBIENCE_DELAY_S * rate))
+        self._lp = lowpass_fir(15, AMBIENCE_CUTOFF, rate)
+        self._hist = np.zeros(self._delay + len(self._lp) - 1)
+
+    def process(self, x):
+        """x: (n, 8) -> (earbuds (n, 8), speaker (n, 1))."""
+        x = np.asarray(x, dtype=np.float64)
+        fl, fr, fc, lfe = x[:, 0], x[:, 1], x[:, 2], x[:, LFE]
+        mid, side = 0.5 * (fl + fr), 0.5 * (fl - fr)
+        c = math.sqrt(0.5)
+        speaker = (mid + c * fc + 0.5 * lfe) * self.level
+        ear = np.zeros_like(x)
+        ear[:, 0] = side + self.front * mid
+        ear[:, 1] = -side + self.front * mid
+        ear[:, 2] = self.front * fc
+        stereo = not x[:, 2:].any()
+        # ambience from the side, kept running so it does not click when the source changes
+        full = np.concatenate([self._hist, side])
+        amb = np.convolve(full, self._lp, mode="valid")[:len(side)]
+        self._hist = full[len(side):]
+        if stereo:
+            ear[:, 4] = self.surround * amb
+            ear[:, 5] = -self.surround * amb
+        else:                                   # real surround: as it is
+            ear[:, 4:] = x[:, 4:]
+        return ear, speaker[:, None]
+
+
+def click_train(n, start, period, rate=RATE, length_s=0.003, amp=0.5):
+    """n frames (from absolute frame `start`) of a click every `period` frames: a short
+    Hann-windowed 2 kHz burst, the same in every output, to line two outputs up by ear."""
+    t = (start + np.arange(n)) % period
+    length = int(length_s * rate)
+    on = t < length
+    out = np.zeros(n)
+    k = t[on]
+    out[on] = amp * np.sin(2 * np.pi * 2000.0 * k / rate) * np.sin(np.pi * k / length) ** 2
+    return out
 
 
 # ------------------------------------------------------------------ stream containers

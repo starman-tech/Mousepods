@@ -684,6 +684,17 @@ a.lrow:hover,button.lrow:hover{background:var(--line)}
     <div class="kv"><span data-i18n="v2.spatial_test_label">Test</span><span><button type="button" class="btn sm" data-spatial-test data-i18n="v2.spatial_test">Play a test sound</button></span></div>
     <div class="hint" id="st-sp-st" style="padding:10px 0 2px"></div>
   </div>
+  <h2 data-i18n="v2.speaker">Speaker + AirPods</h2>
+  <div class="card classic-gap">
+    <div class="set toggle"><label data-i18n-html="v2.speaker_enable">Play with a speaker<small>a Bluetooth speaker in front (JBL…) plays the centre and the bass, the AirPods the width and the surround</small></label><label class="sw"><input type="checkbox" data-k="spatial_audio.speaker"><span></span></label></div>
+    <div class="kv"><span data-i18n="v2.speaker_aim">Direction</span><span><button type="button" class="btn sm" data-cmd="recenter" data-i18n="v2.speaker_aim_btn">I'm looking at the speaker</button></span></div>
+    <div class="set"><label data-i18n-html="v2.speaker_delay">Speaker delay<small>ms; play the clicks and move it until you hear one click, not two</small></label><input type="range" data-k="spatial_audio.speaker_delay_ms" min="-400" max="400" step="5"><output></output></div>
+    <div class="kv"><span data-i18n="v2.speaker_sync">Line up</span><span><button type="button" class="btn sm" id="sp-sync" data-i18n="v2.speaker_sync_btn">Play clicks</button></span></div>
+    <div class="set"><label data-i18n-html="v2.speaker_level">Speaker level<small>against the AirPods</small></label><input type="range" data-k="spatial_audio.speaker_level" min="0" max="1.5" step="0.05"><output></output></div>
+    <div class="set"><label data-i18n-html="v2.speaker_front">Centre in the AirPods<small>0 = only the speaker plays it</small></label><input type="range" data-k="spatial_audio.speaker_front" min="0" max="1" step="0.05"><output></output></div>
+    <div class="set"><label data-i18n-html="v2.speaker_surround">Surround<small>rear ambience made from stereo music (films keep their own)</small></label><input type="range" data-k="spatial_audio.speaker_surround" min="0" max="1" step="0.05"><output></output></div>
+    <div class="hint" id="st-spk-st" style="padding:10px 0 2px"></div>
+  </div>
   <h2 class="adw-only" data-i18n="settings.sensitivity">Sensibilité</h2>
   <div class="card"><h3 class="classic-only" data-i18n="settings.sensitivity">Sensibilité</h3>
     <div class="set"><label data-i18n="settings.horizontal">Horizontale</label><input type="range" data-k="sensitivity_x" min="0.1" max="5" step="0.05"><output></output></div>
@@ -1171,6 +1182,10 @@ $("#st-autostart").onchange=e=>post("/api/autostart",{enabled:e.target.checked})
 // what's new: a banner in the new look (the classic look keeps its dialog)
 $$("[data-spatial-test]").forEach(b=>b.onclick=()=>post("/api/spatial/test").then(r=>r.json()).then(j=>
   toast(j.error||t("v2.spatial_test_toast"))).catch(()=>toast(t("v2.spatial_test_err"))));
+$("#sp-sync").onclick=()=>post("/api/spatial/sync").then(r=>r.json()).then(j=>
+  toast(j.error||t("v2.speaker_sync_toast"))).catch(()=>toast(t("v2.spatial_test_err")));
+function speakerText(sp){if(!sp||!sp.active)return t("v2.speaker_needs_spatial");if(!sp.speaker_enabled)return "";
+  if(!sp.speaker_present)return t("v2.speaker_none");return t("v2.speaker_on",{speaker:sp.speaker})}
 $("#banner-open").onclick=()=>{$("#banner").hidden=true;const d=$("#news-dlg");if(d.dataset.version&&!d.open)d.showModal()};
 $("#banner-close").onclick=()=>{$("#banner").hidden=true;const d=$("#news-dlg"),ver=d.dataset.version;if(!ver)return;
   delete d.dataset.version;if(VER)VER.whats_new=null;post("/api/version",{seen:ver})};
@@ -1267,7 +1282,7 @@ let rateShownAt=0,ratePage=null;
 function renderTelemetry(){
   const tm=T;const ok=tm.connected&&tm.live;
   if(LOOK.skin==="adwaita"){renderPagebar(tm);if(page==="overview")renderHero(tm)}
-  if(page==="settings")setText($("#st-sp-st"),spatialText(tm.spatial));
+  if(page==="settings"){setText($("#st-sp-st"),spatialText(tm.spatial));setText($("#st-spk-st"),speakerText(tm.spatial))}
   setClass($("#side-dot"),"dot "+(ok?"ok":tm.connected?"warn":""));
   setText($("#side-status"),ok?t("js.status.live"):(tm.status||"—"));
   renderWizard();

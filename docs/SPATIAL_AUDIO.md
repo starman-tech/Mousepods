@@ -37,6 +37,38 @@ Settings, Spatial audio:
 Most things in a browser are stereo, so you get the two front speakers there; surround needs a
 5.1 / 7.1 source.
 
+## With a speaker (JBL Flip...)
+
+Connect a Bluetooth speaker to the computer as well as the AirPods, put it in front of you and turn
+on **Settings → Speaker + AirPods → Play with a speaker**. The speaker plays the centre of the
+image and the bass (mid + centre + LFE, mono); the AirPods play what a mono speaker cannot: the
+stereo width (the side, L − R, which with the speaker's mid rebuilds left and right), the
+surround, and a little of the centre. The AirPods part stays anchored to the room, so the whole
+sound stays around the speaker when you turn your head. Open AirPods (AirPods 3) let the speaker
+through; with AirPods Pro use transparency mode.
+
+1. Look at the speaker and press **I'm looking at the speaker** (it recenters the head).
+2. Press **Play clicks**: the same click on both. Move **Speaker delay** until you hear one click,
+   not two (more when the speaker is heard later, negative when the AirPods are).
+3. Balance with **Speaker level**, **Centre in the AirPods** and **Surround**.
+
+Stereo music gets a rear ambience made from the side (delayed 12 ms, darker, opposite polarity on
+the two rear speakers); 5.1 / 7.1 sources keep their real surround channels. The speaker is found
+by its name ("JBL..."), else it is another Bluetooth output that is not AirPods
+(`speaker_sink` in the config picks one by node name). Without a speaker, everything goes to the
+AirPods as usual. The volume of the speaker is left as it is; the AirPods are put at 100 % and
+the "MousePods Spatial" slider sets the level of both (`full_output_volume`).
+
+**One Bluetooth adapter may not carry both.** Two music (A2DP) links at once is allowed by the
+spec, but some adapters refuse the second one: on an Intel AX211 laptop the speaker and the AirPods
+each worked alone, and whichever connected second failed (`br-connection-create-socket`), or the
+AirPods fell back to their call profile (mono, 16 kHz). MousePods then plays everything in the
+AirPods, since a side-only feed cancels out in mono. A USB Bluetooth dongle for the speaker, or the
+speaker on a cable (the JBL Flip 7 plays audio over USB-C, found by its name too), avoids this.
+
+What it cannot do: know where you are in the room. The AirPods give the head's orientation, not
+its position, and Bluetooth signal strength is far too noisy for a distance.
+
 ## How it works
 
 - A virtual 7.1 sink (PipeWire null sink) receives the sound; `pw-record` reads it block by block

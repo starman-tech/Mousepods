@@ -144,7 +144,10 @@ DEFAULTS = {
     # head-tracked spatial audio (spatial_audio.py): a virtual 7.1 output rendered with an HRTF onto
     # the AirPods, whose speakers stay in place while the head turns
     "spatial_audio": {"enabled": False, "head_tracking": True, "width": 30.0, "make_default": True,
-                      "intensity": 0.75},
+                      "intensity": 0.75,
+                      # a real speaker in front (JBL Flip...) played with the AirPods, see SpeakerSplit
+                      "speaker": False, "speaker_delay_ms": 0.0, "speaker_level": 1.0,
+                      "speaker_front": 0.25, "speaker_surround": 0.6},
     "opentrack": {"enabled": False, "host": "127.0.0.1", "port": 4242, "rate_hz": 120,
                   "invert_yaw": False, "invert_pitch": False, "invert_roll": False,
                   "scale_yaw": 1.0, "scale_pitch": 1.0, "scale_roll": 1.0, "smoothing": 0.2,
@@ -1383,9 +1386,7 @@ class Controller:
                     log.info("Spatial audio: off")
                 return
             if sp and getattr(self, "_spatial_key", None) == key:
-                r = getattr(sp, "renderer", None)          # intensity changes live, no restart
-                if r is not None:
-                    r.intensity = min(max(float(sa.get("intensity", 0.75)), 0.0), 1.0)
+                sp.configure(sa)                    # intensity, speaker: live, no restart
                 return
             if sp:                                    # settings that need a new graph
                 sp.stop()

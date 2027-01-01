@@ -515,10 +515,86 @@ class FollowOutputTests(unittest.TestCase):
         self.assertTrue(self.follow(e, "alsa_output.speaker", present=False))
         self.assertEqual(e.output, "alsa_output.speaker")
 
+    def test_waits_for_reconnecting_airpods(self):
+        import time
+        e = self.engine("bluez_output.a")
+        e._gone_since = time.monotonic()
+        self.assertFalse(self.follow(e, "alsa_output.speaker", present=False))
+        e._gone_since -= sa.OUTPUT_GRACE_S + 1
+        self.assertTrue(self.follow(e, "alsa_output.speaker", present=False))
+
+    def test_fallback_is_never_hdmi_first(self):
+        d = [node(1, "alsa_output.x.HiFi__HDMI3__sink", "HDMI 3"), node(2, "alsa_output.x.HiFi__Speaker__sink", "Speaker"),
+             node(3, sa.OWN_SINK, "MousePods Spatial")]
+        self.assertEqual(sa.find_output_sink(True, d), "alsa_output.x.HiFi__Speaker__sink")
+        self.assertEqual(sa.find_output_sink(True, d, fallback="alsa_output.x.HiFi__HDMI3__sink"),
+                         "alsa_output.x.HiFi__HDMI3__sink")
+
     def test_an_output_chosen_in_the_settings_is_kept(self):
         e = self.engine("alsa_output.speaker", auto=False)
         self.assertFalse(self.follow(e, "bluez_output.a"))
         self.assertEqual(e.output, "alsa_output.speaker")
+
+
+class OutputVolumeTests(unittest.TestCase):
+    """The slider moves our sink; the real output must sit at 100 % or max stays quiet."""
+
+    def engine(self, vols):
+        from unittest import mock
+        e = sa.SpatialAudio({}, tempfile.mkdtemp())
+        e.output, e._sink_cli, e._kill_play = "bluez_output.a", object(), mock.Mock()
+        self.vols = vols
+        patches = [mock.patch.object(sa, "sink_volume", side_effect=lambda n, d=None: self.vols.get(n)),
+                   mock.patch.object(sa, "set_sink_volume",
+                                     side_effect=lambda n, v, d=None: self.vols.__setitem__(n, v) or True)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return e
+
+    def test_start_moves_the_level_onto_our_sink(self):
+        e = self.engine({"bluez_output.a": 0.54, sa.OWN_SINK: 1.0})
+        e._claim_volume("bluez_output.a", transfer=True)
+        self.assertEqual(self.vols, {"bluez_output.a": 1.0, sa.OWN_SINK: 0.54})
+
+    def test_new_output_claimed_old_one_given_back(self):
+        e = self.engine({"bluez_output.a": 0.54, "alsa_output.speaker": 0.72})
+        e.output = "alsa_output.speaker"
+        e._claim_volume("alsa_output.speaker")
+        e.set_output("bluez_output.a")
+        self.assertEqual(self.vols, {"bluez_output.a": 1.0, "alsa_output.speaker": 0.72})
+
+    def test_release_leaves_a_volume_the_user_changed(self):
+        e = self.engine({"bluez_output.a": 0.54})
+        e._claim_volume("bluez_output.a")
+        self.vols["bluez_output.a"] = 0.8
+        e._release_volume("bluez_output.a", 0.3)
+        self.assertEqual(self.vols["bluez_output.a"], 0.8)
+
+    def test_release_takes_the_slider_level(self):
+        e = self.engine({"bluez_output.a": 0.54})
+        e._claim_volume("bluez_output.a")
+        e._release_volume("bluez_output.a", 0.7)
+        self.assertEqual(self.vols["bluez_output.a"], 0.7)
+
+    def test_can_be_switched_off_and_never_touches_our_sink(self):
+        e = self.engine({"bluez_output.a": 0.54, sa.OWN_SINK: 0.5})
+        e.cfg["full_output_volume"] = False
+        e._claim_volume("bluez_output.a")
+        e.cfg["full_output_volume"] = True
+        e._claim_volume(sa.OWN_SINK)
+        self.assertEqual(self.vols, {"bluez_output.a": 0.54, sa.OWN_SINK: 0.5})
+
+    def test_parses_pactl_and_wpctl(self):
+        from unittest import mock
+        out = "Volume: front-left: 35606 /  54% / -15.90 dB,   front-right: 35606 /  54% / -15.90 dB\n"
+        with mock.patch.object(sa.shutil, "which", return_value="/usr/bin/x"), \
+                mock.patch.object(sa, "_run", return_value=out):
+            self.assertAlmostEqual(sa.sink_volume("bluez_output.a"), 0.54)
+        with mock.patch.object(sa.shutil, "which", side_effect=lambda t: t == "wpctl" or None), \
+                mock.patch.object(sa, "find_node", return_value=135), \
+                mock.patch.object(sa, "_run", return_value="Volume: 0.54\n"):
+            self.assertAlmostEqual(sa.sink_volume("bluez_output.a", dump=[]), 0.54)
 
 
 class FakeProc:
@@ -669,6 +745,203 @@ class Sinks(unittest.TestCase):
         open(os.path.join(d, "hrtf", "mit_kemar_normal_pinna.sofa"), "wb").close()
         self.assertEqual(sa.find_hrtf(d), os.path.join(d, "hrtf", "mit_kemar_normal_pinna.sofa"))
 
+
+
+def node(i, name, desc, cls="Audio/Sink"):
+    return {"id": i, "type": "PipeWire:Interface:Node",
+            "info": {"props": {"node.name": name, "node.description": desc, "media.class": cls}}}
+
+
+AIRPODS = "bluez_output.40_DA_5C_BD_69_73.1"
+JBL = "bluez_output.F8_5C_7D_00_11_22.1"
+
+
+def two_bt_dump():
+    return [node(1, "alsa_output.speaker", "Speaker"), node(2, AIRPODS, "AirPods de Matteo"),
+            node(3, JBL, "JBL Flip 7")]
+
+
+class SpeakerSplitTests(unittest.TestCase):
+    def test_speaker_plus_airpods_rebuild_left_and_right(self):
+        rng = np.random.default_rng(3)
+        x = np.zeros((B, 8))
+        x[:, 0], x[:, 1] = rng.normal(0, .2, B), rng.normal(0, .2, B)
+        ear, spk = sr.SpeakerSplit(front=0.0, surround=0.0).process(x)
+        self.assertEqual(spk.shape, (B, 1))
+        np.testing.assert_allclose(spk[:, 0] + ear[:, 0], x[:, 0], atol=1e-12)
+        np.testing.assert_allclose(spk[:, 0] + ear[:, 1], x[:, 1], atol=1e-12)
+
+    def test_mono_source_is_all_speaker(self):
+        x = np.zeros((B, 8))
+        x[:, 0] = x[:, 1] = np.sin(np.arange(B) / 7)
+        ear, spk = sr.SpeakerSplit(front=0.0).process(x)
+        self.assertFalse(ear.any())
+        np.testing.assert_allclose(spk[:, 0], x[:, 0])
+
+    def test_stereo_gets_rear_ambience_late_and_opposite(self):
+        split = sr.SpeakerSplit(front=0.0, surround=1.0)
+        x = np.zeros((B, 8))
+        x[0, 0] = 1.0                               # a click on the left only
+        ear = np.concatenate([split.process(x)[0], split.process(np.zeros((B, 8)))[0]])
+        np.testing.assert_allclose(ear[:, 4], -ear[:, 5])
+        first = int(np.argmax(np.abs(ear[:, 4]) > 1e-3))
+        self.assertGreaterEqual(first, int(sa.RATE * sr.AMBIENCE_DELAY_S))
+        self.assertFalse(ear[:, 6:].any())
+
+    def test_real_surround_passes_through(self):
+        x = np.zeros((B, 8))
+        x[:, 4], x[:, 7] = 0.3, -0.2
+        x[:, 2] = 0.5
+        ear, spk = sr.SpeakerSplit(front=0.25, surround=1.0).process(x)
+        np.testing.assert_allclose(ear[:, 4:], x[:, 4:])
+        np.testing.assert_allclose(ear[:, 2], 0.25 * 0.5)
+        np.testing.assert_allclose(spk[:, 0], math.sqrt(0.5) * 0.5)
+
+    def test_level(self):
+        x = np.zeros((B, 8))
+        x[:, 0] = x[:, 1] = 0.4
+        _, spk = sr.SpeakerSplit(level=0.5).process(x)
+        np.testing.assert_allclose(spk[:, 0], 0.2)
+
+
+class DelayLineTests(unittest.TestCase):
+    def test_delays_across_blocks_and_changes(self):
+        d = sr.DelayLine(1, 100)
+        x = np.arange(2 * B, dtype=float)[:, None]
+        y = np.concatenate([d.process(x[:B]), d.process(x[B:])])
+        np.testing.assert_allclose(y[100:, 0], x[:-100, 0])
+        self.assertFalse(y[:100].any())
+        d.set(0)
+        np.testing.assert_allclose(d.process(x[:B]), x[:B])
+
+    def test_limiter_mono(self):
+        lim = sr.Limiter()
+        y, touched = lim.process(np.full((B, 1), 3.0))
+        self.assertEqual(touched, 1)
+        self.assertLess(float(np.max(np.abs(y[sr.ATTACK:]))), 1.0)
+
+    def test_click_train(self):
+        period = 1000
+        c = np.concatenate([sr.click_train(B, k * B, period) for k in range(4)])
+        on = np.nonzero(np.abs(c) > 1e-6)[0]
+        self.assertEqual(set(on // period), {0, 1, 2})          # 0, 1000, 2000 in 2048 frames
+        self.assertLessEqual(float(np.max(np.abs(c))), 0.5)
+
+
+class SpeakerSinkTests(unittest.TestCase):
+    def test_finds_the_jbl(self):
+        self.assertEqual(sa.find_speaker_sink(two_bt_dump()), JBL)
+
+    def test_never_the_airpods_nor_our_sink(self):
+        d = [node(2, AIRPODS, "AirPods de Matteo"), node(5, sa.OWN_SINK, "MousePods Spatial")]
+        self.assertIsNone(sa.find_speaker_sink(d))
+        d.append(node(6, "bluez_output.AA.1", "Boombox"))
+        self.assertEqual(sa.find_speaker_sink(d), "bluez_output.AA.1")
+
+    def test_jbl_on_a_usb_cable(self):
+        d = [node(2, AIRPODS, "AirPods de Matteo"), node(7, "alsa_output.usb-Harman_JBL_Flip_7-00.analog-stereo", "JBL Flip 7")]
+        self.assertEqual(sa.find_speaker_sink(d), "alsa_output.usb-Harman_JBL_Flip_7-00.analog-stereo")
+
+    def test_configured_one_only_when_there(self):
+        self.assertEqual(sa.find_speaker_sink(two_bt_dump(), "alsa_output.speaker"), "alsa_output.speaker")
+        self.assertIsNone(sa.find_speaker_sink(two_bt_dump(), "bluez_output.gone"))
+
+    def test_output_choice_skips_the_speaker(self):
+        self.assertEqual(sa.find_output_sink(True, two_bt_dump(), (JBL,)), AIRPODS)
+        self.assertEqual(sa.find_output_sink(True, two_bt_dump(), (AIRPODS,)), JBL)
+
+    def test_speaker_playback_is_mono_with_its_own_name(self):
+        c = sa.playback_command(JBL, role="speaker", channels=1)
+        self.assertEqual(c[c.index("--channels") + 1], "1")
+        self.assertIn("mousepods_spatial.speaker", " ".join(c))
+
+    def test_streams_never_get_a_remembered_volume(self):
+        for c in (sa.playback_command(AIRPODS), sa.capture_command()):
+            self.assertIn("state.restore-props = false", " ".join(c))
+        c = sa.playback_command(AIRPODS)
+        self.assertEqual(c[c.index("--volume") + 1], "1.0")
+
+
+class FakeRenderer:
+    intensity = 0.75
+
+    def process(self, x, yaw=0.0, pitch=0.0):
+        return np.asarray(x[:, :2], dtype=np.float32)
+
+
+class SpeakerEngineTests(unittest.TestCase):
+    def engine(self, **cfg):
+        from unittest import mock
+        e = sa.SpatialAudio(dict({"speaker": True}, **cfg), tempfile.mkdtemp())
+        e.renderer = FakeRenderer()
+        e.output, e._auto_output = AIRPODS, True
+        e._kill_play = mock.Mock()
+        return e
+
+    def test_without_a_speaker_it_is_plain_spatial(self):
+        e = self.engine()
+        x = np.full((B, 8), 0.1)
+        out, spk = e._render(x, 0, 0)
+        self.assertIsNone(spk)
+        np.testing.assert_allclose(out, x[:, :2])
+
+    def test_speaker_gets_the_centre_and_the_airpods_wait(self):
+        e = self.engine(speaker_delay_ms=10.0, speaker_front=0.0)
+        e._find_speaker(two_bt_dump())
+        self.assertEqual(e._spk.output, JBL)
+        x = np.zeros((B, 8))
+        x[:, 0] = 0.4                                   # left only
+        out, spk = e._render(x, 0, 0)
+        d = int(0.010 * sa.RATE)
+        self.assertFalse(out[:d].any())                 # the AirPods wait 10 ms for the speaker
+        np.testing.assert_allclose(out[d:, 0], 0.2, atol=1e-6)
+        np.testing.assert_allclose(spk[:, 0], 0.2, atol=1e-6)
+
+    def test_airpods_in_call_profile_get_everything(self):
+        d = two_bt_dump()
+        d[1]["info"]["props"]["api.bluez5.profile"] = "headset-head-unit"
+        self.assertTrue(sa.is_call_profile(d, AIRPODS))
+        self.assertFalse(sa.is_call_profile(two_bt_dump(), AIRPODS))
+        e = self.engine()
+        e._find_speaker(d)
+        e._out_call = True
+        self.assertIsNone(e._render(np.full((B, 8), 0.1), 0, 0)[1])
+
+    def test_negative_delay_holds_the_speaker(self):
+        e = self.engine(speaker_delay_ms=-5.0)
+        e._find_speaker(two_bt_dump())
+        x = np.full((B, 8), 0.0)
+        x[:, 0] = x[:, 1] = 0.3
+        out, spk = e._render(x, 0, 0)
+        self.assertFalse(spk[:int(0.005 * sa.RATE)].any())
+
+    def test_output_on_the_jbl_moves_onto_the_airpods(self):
+        e = self.engine()
+        e.output = JBL
+        e._find_speaker(two_bt_dump())
+        self.assertEqual((e.output, e._spk.output), (AIRPODS, JBL))
+
+    def test_only_the_jbl_means_no_speaker(self):
+        e = self.engine()
+        e.output = JBL
+        e._find_speaker([node(1, "alsa_output.speaker", "Speaker"), node(3, JBL, "JBL Flip 7")])
+        self.assertEqual(e.output, JBL)
+        self.assertFalse(e._spk.present)
+
+    def test_turning_it_off_and_sync_test(self):
+        e = self.engine()
+        self.assertEqual(e.sync_test(), "spatial audio is off")
+        e._sink_cli = object()
+        self.assertEqual(e.sync_test(), "no speaker")
+        e._find_speaker(two_bt_dump())
+        self.assertIsNone(e.sync_test())
+        out, spk = e._render(np.zeros((B, 8)), 0, 0)
+        self.assertTrue(spk.any())                       # clicks even with no music
+        np.testing.assert_allclose(out[:, 0], spk[:, 0])
+        e._sink_cli = None
+        e.configure({"speaker": False})
+        self.assertIsNone(e._spk.output)
+        self.assertIsNone(e._render(np.zeros((B, 8)), 0, 0)[1])
 
 if __name__ == "__main__":
     unittest.main()
