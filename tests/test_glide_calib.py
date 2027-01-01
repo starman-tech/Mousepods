@@ -138,13 +138,15 @@ class TestAppCalibrationFlows(unittest.TestCase):
         self.tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
         json.dump({"profiles": {}}, self.tmp)
         self.tmp.close()
+        # web.time is the time module itself: keep the real clock before replacing it, or every
+        # later test (in the same process) runs with this frozen one
+        self._real_monotonic = web.time.monotonic
         web.time.monotonic = self._clock
         self.t = 1000.0
 
     def tearDown(self):
         os.unlink(self.tmp.name)
-        import time as _t
-        web.time.monotonic = _t.monotonic
+        web.time.monotonic = self._real_monotonic
 
     def _clock(self):
         return self.t

@@ -1893,11 +1893,20 @@ def run(cfg, cfg_path, diag=False, web_port=8737, opentrack=False, joystick=Fals
     stem_on = cfg["stem"]["enabled"] and not diag
     backoff = 2
     last_recovery = [-1e9]
+    recovery_wait = [60.0]    # doubles after each full reconnect (it cuts the music), up to 10 min
     warned_case = False
     cfg_addr_hint = [None]
     tool_missing_logged = [False]
     log.info("Démarrage — mode %s, source %s", "DIAGNOSTIC" if diag else cfg["mode"], cfg["source"])
     aap = None
+    if threading.current_thread() is threading.main_thread():
+        # SIGTERM (the app's fallback stop, kill) ends like Ctrl+C, through the cleanup below:
+        # without it the spatial sink's pw-cli outlived us and stayed the default output
+        import signal
+
+        def _on_term(*_):
+            raise KeyboardInterrupt
+        signal.signal(signal.SIGTERM, _on_term)
     try:
         while True:
             aap = AAPClient(cfg["device_address"], cfg["auto_connect"], cfg["sensor_interval_us"])
@@ -1971,11 +1980,15 @@ def run(cfg, cfg_path, diag=False, web_port=8737, opentrack=False, joystick=Fals
                         aap.start_tracking()
                         ctl.last_start_sent = now
                     # AirPods bloqués (plus d'annonce des capteurs alors qu'ils sont sortis du boîtier) :
-                    # seule une reconnexion Bluetooth complète les débloque.
+                    # seule une reconnexion Bluetooth complète les débloque. Elle coupe aussi la
+                    # musique : de plus en plus espacée tant qu'elle ne sert à rien.
+                    if now - ctl.last_ht < 2:
+                        recovery_wait[0] = 60.0
                     if (aap.place in ("ear", "out") and not aap.rhid_devs and aap.pid == "2013"
                             and now - ctl.last_ht > 10 and now - connected_at > 10
-                            and now - last_recovery[0] > 60):
+                            and now - last_recovery[0] > recovery_wait[0]):
                         last_recovery[0] = now
+                        recovery_wait[0] = min(600.0, recovery_wait[0] * 2)
                         log.warning("Capteurs non annoncés — reconnexion Bluetooth complète")
                         aap.close()
                         if not WINDOWS:              # no BlueZ there; reopening the driver channel is all we can do
