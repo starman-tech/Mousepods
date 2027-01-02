@@ -24,7 +24,11 @@ class ResolveLangTests(unittest.TestCase):
         self.assertEqual(i18n.resolve_lang("auto", "de_AT.UTF-8"), "de")
 
     def test_resolve_lang_unsupported_env(self):
-        self.assertEqual(i18n.resolve_lang("auto", "pt_BR.UTF-8"), "en")
+        self.assertEqual(i18n.resolve_lang("auto", "es_ES.UTF-8"), "en")
+
+    def test_resolve_lang_brazilian_portuguese(self):
+        self.assertEqual(i18n.resolve_lang("auto", "pt_BR.UTF-8"), "pt")
+        self.assertEqual(i18n.resolve_lang("pt", "en_US.UTF-8"), "pt")
 
     def test_resolve_lang_c_posix_none(self):
         for env in ("C", "POSIX", "", None):
@@ -78,14 +82,22 @@ class TablesTests(unittest.TestCase):
         for lang in i18n.SUPPORTED:
             with open(os.path.join(ROOT, "ui", "i18n", f"{lang}.json"), encoding="utf-8") as f:
                 keys[lang] = set(json.load(f))
-        self.assertEqual(keys["en"], keys["de"])
-        self.assertEqual(keys["en"], keys["fr"])
+        for lang in i18n.SUPPORTED:
+            self.assertEqual(keys["en"], keys[lang], lang)
 
     def test_payload_shape(self):
         p = i18n.i18n_payload({"ui_lang": "de"}, None)
         self.assertEqual(p["lang"], "de")
         self.assertEqual(p["setting"], "de")
         self.assertEqual(p["strings"]["lang.de"], "Deutsch")
+
+    def test_portuguese_payload_and_placeholders(self):
+        p = i18n.i18n_payload({"ui_lang": "pt"}, "en_US.UTF-8")
+        self.assertEqual((p["lang"], p["setting"]), ("pt", "pt"))
+        self.assertEqual(p["strings"]["lang.pt"], "Português (Brasil)")
+        self.assertEqual(p["strings"]["js.decimal_sep"], ",")
+        self.assertEqual(i18n.tr("tk.calib.saved", "pt", key="synthetic"),
+                         "Perfil salvo: synthetic")
 
     def test_env_lang_order(self):
         env = {"LANG": "fr_FR.UTF-8", "LC_MESSAGES": "de_DE.UTF-8"}
@@ -133,9 +145,12 @@ class LanguageSwitchTests(unittest.TestCase):
         with open(os.path.join(ROOT, "ui", "index.html"), encoding="utf-8") as f:
             html = f.read()
         self.assertIn('data-key="ui_lang"', html)
-        block = html.split('data-key="ui_lang"', 1)[1].split("</div>", 1)[0]
-        for v in ("auto", "en", "de", "fr"):
-            self.assertIn(f'data-v="{v}"', block)
+        blocks = html.split('data-key="ui_lang"')[1:]
+        self.assertEqual(len(blocks), 2)
+        for block in blocks:
+            block = block.split("</div>", 1)[0]
+            for v in ("auto", "en", "de", "fr", "pt"):
+                self.assertIn(f'data-v="{v}"', block)
 
     def test_ui_reloads_translations_on_switch(self):
         with open(os.path.join(ROOT, "ui", "index.html"), encoding="utf-8") as f:
